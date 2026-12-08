@@ -1,0 +1,334 @@
+<!doctype html>
+<!-- Hub web app - versione 1.0.0 - file unico, senza dipendenze -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; worker-src 'self'; frame-src https://script.google.com https://*.googleusercontent.com https://accounts.google.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f4e79">
+<title>Hub</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f2f4f7; color: #1a1a1a; }
+  header { background: #1f4e79; color: #fff; padding: 14px 16px; font-size: 20px; font-weight: 600; }
+  header small { font-weight: 400; opacity: .75; font-size: 13px; }
+  main { padding: 12px; max-width: 640px; margin: 0 auto; }
+  button, input, textarea { font: inherit; }
+  button { border: 0; border-radius: 8px; padding: 10px 14px; background: #dde3ea; cursor: pointer; }
+  button.primario { background: #1f4e79; color: #fff; }
+  .barra { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .riga { display: flex; gap: 8px; margin-bottom: 8px; }
+  .riga .apri { flex: 1; text-align: left; background: #fff; padding: 16px; border-left: 6px solid #1f4e79; }
+  .riga .apri small { display: block; color: #667; font-size: 12px; }
+  .vuoto { color: #667; text-align: center; padding: 32px 8px; }
+  dialog { border: 0; border-radius: 12px; width: min(92vw, 480px); padding: 16px; }
+  dialog label { display: block; margin: 10px 0; }
+  dialog input[type=text], dialog input[type=url], textarea { width: 100%; padding: 8px; margin-top: 4px; }
+  dialog .azioni { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .indirizzo { font-size: 12px; color: #667; word-break: break-all; }
+  .errore { color: #a40000; min-height: 1em; }
+  #vista { position: fixed; inset: 0; background: #fff; }
+  #vista[hidden] { display: none; }
+  #vista iframe { width: 100%; height: 100%; border: 0; }
+  #casa { position: fixed; left: 10px; bottom: 10px; background: #1f4e79; color: #fff; opacity: .8; border-radius: 24px; }
+</style>
+</head>
+<body>
+<header>Hub <small id="versione"></small></header>
+<main>
+  <div class="barra">
+    <button class="primario" id="aggiungi">+ Aggiungi</button>
+    <button id="condividi">Condividi</button>
+    <button id="importa">Importa</button>
+    <button id="esporta">Esporta</button>
+  </div>
+  <div id="elenco"></div>
+</main>
+<dialog id="finestra"></dialog>
+<div id="vista" hidden><button id="casa">⌂ Hub</button></div>
+
+<script id="logica">
+const VERSIONE = '1.0.0';
+const CHIAVE = 'hubwebapp.v1';
+const MAX_APP = 100;
+const MAX_NOME = 60;
+const MAX_URL = 2000;
+const PERCORSO = /^\/(a\/macros\/[\w.-]+\/|a\/[\w.-]+\/macros\/|macros\/(u\/\d+\/)?)s\/[\w-]+\/(exec|dev)$/;
+
+function urlValido(testo) {
+  if (typeof testo !== 'string' || testo.length > MAX_URL) return false;
+  let url;
+  try { url = new URL(testo); } catch (e) { return false; }
+  if (url.protocol !== 'https:' || url.host !== 'script.google.com') return false;
+  if (url.username || url.password) return false;
+  return PERCORSO.test(url.pathname);
+}
+
+function pulisciApp(voce) {
+  if (!voce || typeof voce !== 'object') return null;
+  const nome = String(voce.n || '').trim().slice(0, MAX_NOME);
+  const indirizzo = String(voce.u || '').trim();
+  if (!nome || !urlValido(indirizzo)) return null;
+  return { n: nome, u: new URL(indirizzo).href, m: voce.m === 'dentro' ? 'dentro' : 'browser' };
+}
+
+function pulisciElenco(voci) {
+  if (!Array.isArray(voci)) return [];
+  return voci.slice(0, MAX_APP).map(pulisciApp).filter(Boolean);
+}
+
+function nuoveRispettoA(elenco, arrivate) {
+  const noti = new Set(elenco.map(a => a.u));
+  const nuove = [];
+  for (const app of arrivate) {
+    if (!noti.has(app.u)) { nuove.push(app); noti.add(app.u); }
+  }
+  return nuove.slice(0, Math.max(0, MAX_APP - elenco.length));
+}
+
+function impacchetta(elenco) {
+  return JSON.stringify({ v: 1, app: elenco });
+}
+
+function spacchetta(testo) {
+  try {
+    const dati = JSON.parse(testo);
+    return dati && dati.v === 1 ? pulisciElenco(dati.app) : [];
+  } catch (e) { return []; }
+}
+
+function codifica(testo) {
+  const byte = new TextEncoder().encode(testo);
+  const binario = Array.from(byte, b => String.fromCharCode(b)).join('');
+  return btoa(binario).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodifica(codice) {
+  try {
+    const binario = atob(codice.replace(/-/g, '+').replace(/_/g, '/'));
+    return new TextDecoder().decode(Uint8Array.from(binario, c => c.charCodeAt(0)));
+  } catch (e) { return ''; }
+}
+
+function creaLink(base, elenco) {
+  return base.split('#')[0] + '#importa=' + codifica(impacchetta(elenco));
+}
+
+function leggiLink(testo) {
+  const trovato = /#importa=([A-Za-z0-9_-]+)/.exec(testo || '');
+  return trovato ? spacchetta(decodifica(trovato[1])) : [];
+}
+</script>
+
+<script id="interfaccia">
+const $ = id => document.getElementById(id);
+
+function crea(tipo, proprieta, figli) {
+  const nodo = Object.assign(document.createElement(tipo), proprieta);
+  (figli || []).forEach(f => nodo.append(f));
+  return nodo;
+}
+
+function carica() {
+  try { return spacchetta(localStorage.getItem(CHIAVE)); } catch (e) { return []; }
+}
+
+function salva(elenco) {
+  try { localStorage.setItem(CHIAVE, impacchetta(elenco)); }
+  catch (e) { alert('Salvataggio non riuscito: memoria del browser non disponibile.'); }
+  disegna();
+}
+
+function disegna() {
+  const elenco = carica();
+  const righe = elenco.map(rigaApp);
+  const vuoto = crea('p', { className: 'vuoto', textContent: 'Nessuna app. Tocca "+ Aggiungi" o "Importa".' });
+  $('elenco').replaceChildren(...(righe.length ? righe : [vuoto]));
+}
+
+function rigaApp(app, indice) {
+  const modo = app.m === 'dentro' ? "dentro l'hub" : 'nel browser';
+  const apri = crea('button', { className: 'apri', onclick: () => apriApp(app) },
+    [app.n, crea('small', { textContent: modo })]);
+  const modifica = crea('button', { textContent: '✎', title: 'Modifica', onclick: () => moduloApp(indice) });
+  return crea('div', { className: 'riga' }, [apri, modifica]);
+}
+
+let voceHub = null; // voce di cronologia dell'hub prima dell'apertura (Navigation API)
+
+function apriApp(app) {
+  if (app.m !== 'dentro') { window.open(app.u, '_blank', 'noopener,noreferrer'); return; }
+  chiudiCornice();
+  const cornice = crea('iframe', { src: app.u, title: app.n, allow: 'clipboard-write; fullscreen' });
+  $('vista').prepend(cornice);
+  $('vista').hidden = false;
+  voceHub = window.navigation ? navigation.currentEntry.key : null;
+  history.pushState({ vista: true }, '');
+}
+
+function chiudiCornice() {
+  const cornice = $('vista').querySelector('iframe');
+  if (cornice) cornice.remove();
+  $('vista').hidden = true;
+}
+
+// Una voce "vista" raggiunta senza iframe (es. link #importa aperto a vista aperta) è vuota: saltala
+function suPopstate(evento) {
+  chiudiCornice();
+  if (evento.state && evento.state.vista) history.back();
+}
+
+function tornaAllHub() {
+  chiudiCornice();
+  if (history.state && history.state.vista) indietroFinoAllHub();
+}
+
+// Salta anche le voci create dalla navigazione dentro l'iframe (history.back() ne toglierebbe una sola)
+function indietroFinoAllHub() {
+  const voce = window.navigation && navigation.entries().find(v => v.key === voceHub);
+  if (!voce) { history.back(); return; }
+  const esito = navigation.traverseTo(voce.key);
+  esito.committed.catch(() => {});
+  esito.finished.catch(() => {});
+}
+
+function bottone(testo, azione, classe) {
+  return crea('button', { type: 'button', textContent: testo, onclick: azione, className: classe || '' });
+}
+
+function mostra(titolo, contenuto, azioni) {
+  const chiudi = bottone('Annulla', () => $('finestra').close());
+  const barra = crea('div', { className: 'azioni' }, [chiudi, ...azioni]);
+  $('finestra').replaceChildren(crea('h3', { textContent: titolo }), ...contenuto, barra);
+  if (!$('finestra').open) $('finestra').showModal();
+}
+
+function moduloApp(indice) {
+  const app = carica()[indice] || { n: '', u: '', m: 'browser' };
+  const campi = {
+    nome: crea('input', { type: 'text', value: app.n, maxLength: MAX_NOME }),
+    url: crea('input', { type: 'url', value: app.u, placeholder: 'https://script.google.com/…/exec' }),
+    dentro: crea('input', { type: 'checkbox', checked: app.m === 'dentro' }),
+    errore: crea('p', { className: 'errore' })
+  };
+  const contenuto = [
+    crea('label', {}, ['Nome', campi.nome]),
+    crea('label', {}, ['Link della web app', campi.url]),
+    crea('label', {}, [campi.dentro, " Apri dentro l'hub (serve ALLOWALL nello script)"]),
+    campi.errore
+  ];
+  const azioni = [bottone('Salva', () => salvaModulo(indice, campi), 'primario')];
+  if (indice !== null) azioni.unshift(bottone('Elimina', () => elimina(indice)));
+  mostra(indice === null ? 'Nuova app' : 'Modifica app', contenuto, azioni);
+}
+
+function salvaModulo(indice, campi) {
+  const app = pulisciApp({ n: campi.nome.value, u: campi.url.value, m: campi.dentro.checked ? 'dentro' : 'browser' });
+  if (!app) { campi.errore.textContent = 'Servono un nome e un link https://script.google.com/…/exec'; return; }
+  const elenco = carica();
+  if (indice === null && elenco.length >= MAX_APP) { campi.errore.textContent = 'Elenco pieno.'; return; }
+  if (indice === null) elenco.push(app); else elenco[indice] = app;
+  $('finestra').close();
+  salva(elenco);
+}
+
+function elimina(indice) {
+  const elenco = carica();
+  if (!confirm('Eliminare "' + elenco[indice].n + '"?')) return;
+  elenco.splice(indice, 1);
+  $('finestra').close();
+  salva(elenco);
+}
+
+function moduloCondividi() {
+  const elenco = carica();
+  const caselle = elenco.map(() => crea('input', { type: 'checkbox', checked: false }));
+  const scelte = elenco.map((app, i) => crea('label', {}, [caselle[i], ' ' + app.n]));
+  const avviso = crea('p', { className: 'indirizzo',
+    textContent: 'Chi riceve il link vede gli indirizzi delle app scelte. Senza scelte condividi l\'hub vuoto.' });
+  const scelti = () => elenco.filter((app, i) => caselle[i].checked);
+  mostra('Condividi', [...scelte, avviso], [bottone('Condividi', () => condividiLink(scelti()), 'primario')]);
+}
+
+async function condividiLink(scelti) {
+  const base = location.origin + location.pathname;
+  const link = scelti.length ? creaLink(base, scelti) : base;
+  $('finestra').close();
+  try {
+    if (navigator.share) await navigator.share({ title: 'Hub', url: link });
+    else { await navigator.clipboard.writeText(link); alert('Link copiato.'); }
+  } catch (e) {
+    if (e.name !== 'AbortError') prompt('Copia il link:', link);
+  }
+}
+
+function confermaImport(arrivate) {
+  const nuove = nuoveRispettoA(carica(), arrivate);
+  if (!nuove.length) { alert('Niente di nuovo da importare (già presenti o link non valido).'); return; }
+  const voci = nuove.map(app => crea('div', {}, [
+    crea('strong', { textContent: app.n + (app.m === 'dentro' ? " (dentro l'hub)" : ' (nel browser)') }),
+    crea('p', { className: 'indirizzo', textContent: app.u })
+  ]));
+  const avviso = crea('p', { textContent: 'Aggiungi solo app di cui conosci la provenienza.' });
+  mostra('Aggiungere ' + nuove.length + ' app?', [avviso, ...voci],
+    [bottone('Aggiungi', () => aggiungiTutte(nuove), 'primario')]);
+}
+
+function aggiungiTutte(arrivate) {
+  const elenco = carica();
+  $('finestra').close();
+  salva(elenco.concat(nuoveRispettoA(elenco, arrivate)));
+}
+
+function moduloImporta() {
+  const testo = crea('textarea', { rows: 4, placeholder: 'Incolla qui il link ricevuto' });
+  const file = crea('input', { type: 'file', accept: '.json,application/json' });
+  file.onchange = () => importaFile(file.files[0]);
+  mostra('Importa', [testo, crea('label', {}, ['oppure scegli un file esportato', file])],
+    [bottone('Importa link', () => confermaImport(leggiLink(testo.value)), 'primario')]);
+}
+
+async function importaFile(file) {
+  if (!file || file.size > 500000) { alert('File non valido.'); return; }
+  confermaImport(spacchetta(await file.text()));
+}
+
+function esporta() {
+  const blob = new Blob([impacchetta(carica())], { type: 'application/json' });
+  const collegamento = crea('a', { href: URL.createObjectURL(blob), download: 'hub-app.json' });
+  collegamento.click();
+  setTimeout(() => URL.revokeObjectURL(collegamento.href), 1000);
+}
+
+function controllaLinkRicevuto() {
+  if (!location.hash.startsWith('#importa=')) return;
+  const arrivate = leggiLink(location.hash);
+  history.replaceState(null, '', location.pathname + location.search);
+  confermaImport(arrivate);
+}
+
+function avvia() {
+  document.title = 'Hub ' + VERSIONE;
+  $('versione').textContent = 'v' + VERSIONE;
+  $('aggiungi').onclick = () => moduloApp(null);
+  $('condividi').onclick = moduloCondividi;
+  $('importa').onclick = moduloImporta;
+  $('esporta').onclick = esporta;
+  $('casa').onclick = tornaAllHub;
+  window.addEventListener('popstate', suPopstate);
+  window.addEventListener('hashchange', controllaLinkRicevuto);
+  window.addEventListener('storage', disegna);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (history.state && history.state.vista) history.back(); // ricaricata sulla voce della vista
+  disegna();
+  controllaLinkRicevuto();
+}
+
+if (window.top === window) avvia();
+else document.body.textContent = 'Apri l\'hub direttamente, non dentro un\'altra pagina.';
+</script>
+</body>
+</html>
